@@ -1,0 +1,221 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasAdminClaim() {
+      return isAuthenticated()
+        && ('platformAdmin' in request.auth.token)
+        && request.auth.token.platformAdmin == true;
+    }
+
+    function isPlatformAdmin() {
+      return hasAdminClaim() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    function isVendorOwner(vendorId) {
+      return isAuthenticated() && request.auth.uid == vendorId;
+    }
+
+    function isActiveVendor(vendorId) {
+      return isVendorOwner(vendorId) &&
+        exists(/databases/$(database)/documents/vendors/$(vendorId)) &&
+        get(/databases/$(database)/documents/vendors/$(vendorId)).data.status == 'active';
+    }
+
+    function isValidNonNegativeInt(val) {
+      return val is int && val >= 0;
+    }
+
+    function isValidPositiveInt(val) {
+      return val is int && val > 0;
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    // Platform Admins: never writable from client SDK. Provision via Firebase Console or Admin SDK.
+    match /platformAdmins/{uid} {
+      allow get: if isAuthenticated() && (request.auth.uid == uid || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Platform Audit Logs: readable & append-only by Super Admins.
+    match /platformAuditLogs/{logId} {
+      allow read: if isPlatformAdmin();
+      allow create: if isPlatformAdmin()
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.action is string;
+      allow update, delete: if false;
+    }
+
+    // Platform Settings: managed exclusively by Super Admins.
+    match /platformSettings/{settingId} {
+      allow read: if isPlatformAdmin() || (isAuthenticated() && settingId == 'public');
+      allow create, update: if isPlatformAdmin();
+      allow delete: if false;
+    }
+
+    // Public shareable bill links (unguessable token ID; list disabled to prevent enumeration).
+    match /publicBills/{shareId} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isActiveVendor(request.resource.data.vendorId)
+        && request.resource.data.billId is string;
+      allow delete: if false;
+    }
+
+    // Vendor root document
+    match /vendors/{vendorId} {
+      allow get: if isVendorOwner(vendorId) || isPlatformAdmin();
+      allow list: if isPlatformAdmin();
+
+      // Vendor can create their own profile during signup; status must start as 'active'.
+      allow create: if isVendorOwner(vendorId)
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.businessName is string
+        && request.resource.data.businessName.size() >= 2
+        && request.resource.data.ownerName is string
+        && request.resource.data.ownerName.size() >= 2
+        && request.resource.data.mobileNumber is string
+        && !('isAdmin' in request.resource.data)
+        && !('platformAdmin' in request.resource.data);
+
+      // Active vendor can update own profile fields, but cannot alter status, ownerUid, or admin flags.
+      allow update: if (
+        isVendorOwner(vendorId)
+        && resource.data.status == 'active'
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && !('isAdmin' in request.resource.data)
+        && !('platformAdmin' in request.resource.data)
+      ) || (
+        isPlatformAdmin()
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.status in ['active', 'suspended']
+      );
+
+      allow delete: if false;
+
+      // Customers subcollection
+      match /customers/{customerId} {
+        allow read: if isVendorOwner(vendorId) || isPlatformAdmin();
+        allow create, update: if isActiveVendor(vendorId)
+          && request.resource.data.vendorId == vendorId
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 1
+          && request.resource.data.mobileNumber is string
+          && request.resource.data.isActive is bool
+          && isValidDateString(request.resource.data.joiningDate);
+        allow delete: if isActiveVendor(vendorId);
+      }
+
+      // Milk Types subcollection
+      match /milkTypes/{milkTypeId} {
+        allow read: if isVendorOwner(vendorId) || isPlatformAdmin();
+        allow create, update: if isActiveVendor(vendorId)
+          && request.resource.data.vendorId == vendorId
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 1
+          && isValidNonNegativeInt(request.resource.data.defaultRatePaise)
+          && request.resource.data.isActive is bool;
+        allow delete: if isActiveVendor(vendorId);
+      }
+
+      // Customer Rates (including historical rate records with effectiveFrom)
+      match /customerRates/{rateId} {
+        allow read: if isVendorOwner(vendorId) || isPlatformAdmin();
+        allow create, update: if isActiveVendor(vendorId)
+          && request.resource.data.vendorId == vendorId
+          && request.resource.data.customerId is string
+          && request.resource.data.milkTypeId is string
+          && isValidNonNegativeInt(request.resource.data.ratePaisePerLitre)
+          && isValidDateString(request.resource.data.effectiveFrom);
+        allow delete: if false;
+      }
+
+      // Daily Milk Entries (deterministic IDs prevent duplicate customer+date+milkType)
+      match /milkEntries/{entryId} {
+        allow read: if isVendorOwner(vendorId) || isPlatformAdmin();
+        allow create, update: if isActiveVendor(vendorId)
+          && request.resource.data.vendorId == vendorId
+          && request.resource.data.customerId is string
+          && request.resource.data.milkTypeId is string
+          && isValidDateString(request.resource.data.date)
+          && isValidNonNegativeInt(request.resource.data.quantityMl)
+          && isValidNonNegativeInt(request.resource.data.ratePaisePerLitre)
+          && isValidNonNegativeInt(request.resource.data.amountPaise);
+        allow delete: if isActiveVendor(vendorId);
+      }
+
+      // Billing Settings
+      match /billingSettings/{settingsId} {
+        allow read: if isVendorOwner(vendorId) || isPlatformAdmin();
+        allow create, update: if isActiveVendor(vendorId)
+          && request.resource.data.vendorId == vendorId
+          && request.resource.data.cycleType in ['calendar_month', 'custom_day']
+          && request.resource.data.cycleStartDay is int
+          && request.resource.data.cycleStartDay >= 1
+          && request.resource.data.cycleStartDay <= 28;
+        allow delete: if false;
+      }
+
+      // Bills (immutable delete, revisions tracked via audit/status)
+      match /bills/{billId} {
+        allow read: if isVendorOwner(vendorId) || isPlatformAdmin();
+        allow create: if isActiveVendor(vendorId)
+          && request.resource.data.vendorId == vendorId
+          && request.resource.data.customerId is string
+          && request.resource.data.billNumber is string
+          && isValidDateString(request.resource.data.periodStart)
+          && isValidDateString(request.resource.data.periodEnd)
+          && isValidNonNegativeInt(request.resource.data.subtotalPaise)
+          && request.resource.data.previousBalancePaise is int
+          && isValidNonNegativeInt(request.resource.data.paidPaise)
+          && request.resource.data.finalPayablePaise is int
+          && request.resource.data.status in ['draft', 'finalized', 'unpaid', 'partially_paid', 'paid', 'revised', 'cancelled'];
+        allow update: if isActiveVendor(vendorId)
+          && request.resource.data.vendorId == vendorId
+          && request.resource.data.billNumber == resource.data.billNumber
+          && request.resource.data.customerId == resource.data.customerId
+          && isValidNonNegativeInt(request.resource.data.paidPaise)
+          && request.resource.data.status in ['draft', 'finalized', 'unpaid', 'partially_paid', 'paid', 'revised', 'cancelled'];
+        allow delete: if false;
+      }
+
+      // Payments (strictly positive integer paise, immutable delete)
+      match /payments/{paymentId} {
+        allow read: if isVendorOwner(vendorId) || isPlatformAdmin();
+        allow create: if isActiveVendor(vendorId)
+          && request.resource.data.vendorId == vendorId
+          && request.resource.data.customerId is string
+          && isValidPositiveInt(request.resource.data.amountPaise)
+          && isValidDateString(request.resource.data.paymentDate)
+          && request.resource.data.method in ['upi', 'cash', 'bank_transfer', 'other'];
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Vendor Audit Logs (append-only)
+      match /auditLogs/{logId} {
+        allow read: if isVendorOwner(vendorId) || isPlatformAdmin();
+        allow create: if isActiveVendor(vendorId)
+          && request.resource.data.vendorId == vendorId
+          && request.resource.data.action is string;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
