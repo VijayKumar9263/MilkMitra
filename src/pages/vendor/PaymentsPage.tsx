@@ -251,19 +251,33 @@ export const PaymentsPage: React.FC = () => {
           />
         ) : (
           <div className="space-y-2.5">
-            {customerOutstandingList.map((item) => (
+            {customerOutstandingList.map((item) => {
+              const custObj = customers.find((c) => c.id === item.customerId);
+              const isPurchase = custObj?.transactionType === 'purchase';
+              return (
               <div
                 key={item.customerId}
                 className="rounded-2xl bg-white border border-[#E2E8F0] p-4 shadow-xs space-y-2.5"
               >
                 <div className="flex items-center justify-between">
                   <div>
-                    <Link
-                      to={`/customers/${item.customerId}`}
-                      className="text-base font-bold text-[#17231F] hover:text-[#087F5B]"
-                    >
-                      {item.customerName}
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/customers/${item.customerId}`}
+                        className="text-base font-bold text-[#17231F] hover:text-[#087F5B]"
+                      >
+                        {item.customerName}
+                      </Link>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          isPurchase
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-[#087F5B]/10 text-[#087F5B]'
+                        }`}
+                      >
+                        {isPurchase ? 'Purchase' : 'Sell'}
+                      </span>
+                    </div>
                     <p className="text-xs text-[#64748B]">
                       {item.unpaidBills.length} unpaid bill(s)
                     </p>
@@ -277,12 +291,13 @@ export const PaymentsPage: React.FC = () => {
                       onClick={() => openPaymentModal(item.customerId, item.unpaidBills[0])}
                       className="mt-1 text-xs font-bold text-[#087F5B]"
                     >
-                      + Collect Payment
+                      {isPurchase ? '+ Pay Supplier' : '+ Collect Payment'}
                     </button>
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )
       ) : filteredPayments.length === 0 ? (

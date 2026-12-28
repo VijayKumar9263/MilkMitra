@@ -50,13 +50,35 @@ export function resolveEffectiveRatePaise(
         r.milkTypeId === milkTypeId &&
         r.effectiveFrom <= date
     )
-    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
+    .sort((a, b) => {
+      const byEffective = b.effectiveFrom.localeCompare(a.effectiveFrom);
+      if (byEffective !== 0) return byEffective;
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    });
+
+  const sub = customer.subscriptions?.find((s) => s.milkTypeId === milkTypeId);
+
+  // If a subscription carries an active Rate Hike effective on/before `date` and no newer
+  // rateHistory entry supersedes it, ensure that hike rate applies immediately.
+  if (
+    sub?.hikeRatePaisePerLitre &&
+    sub.hikeEffectiveFrom &&
+    sub.hikeEffectiveFrom <= date &&
+    (matching.length === 0 || matching[0].effectiveFrom <= sub.hikeEffectiveFrom)
+  ) {
+    if (
+      matching.length === 0 ||
+      matching[0].effectiveFrom < sub.hikeEffectiveFrom ||
+      matching[0].isHike
+    ) {
+      return sub.hikeRatePaisePerLitre;
+    }
+  }
 
   if (matching.length > 0) {
     return matching[0].ratePaisePerLitre;
   }
 
-  const sub = customer.subscriptions?.find((s) => s.milkTypeId === milkTypeId);
   if (sub) return sub.ratePaisePerLitre;
 
   if (customer.defaultMilkTypeId === milkTypeId) {

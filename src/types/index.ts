@@ -32,6 +32,7 @@ export interface MilkType {
 
 export type MilkShift = 'morning' | 'evening';
 export type CustomerEntryMode = 'combined' | 'day_night';
+export type CustomerTransactionType = 'sell' | 'purchase';
 
 export interface CustomerMilkSubscription {
   milkTypeId: string;
@@ -39,6 +40,8 @@ export interface CustomerMilkSubscription {
   defaultQuantityMl: number;
   eveningQuantityMl?: number;
   ratePaisePerLitre: number;
+  hikeRatePaisePerLitre?: number;
+  hikeEffectiveFrom?: string;
 }
 
 export interface Customer {
@@ -49,6 +52,7 @@ export interface Customer {
   whatsappNumber: string;
   address: string;
   entryMode?: CustomerEntryMode;
+  transactionType?: CustomerTransactionType;
   advanceCreditPaise?: number;
   defaultMilkTypeId: string;
   defaultQuantityMl: number;
@@ -69,6 +73,7 @@ export interface CustomerRateHistory {
   milkTypeName: string;
   ratePaisePerLitre: number;
   effectiveFrom: string;
+  isHike?: boolean;
   createdAt: string;
 }
 

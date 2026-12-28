@@ -18,11 +18,12 @@ import {
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CowMilkingLoader } from '@/components/ui/CowMilkingLoader';
+import { DeleteCustomerModal } from '@/components/ui/DeleteCustomerModal';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { listBills, listPayments, recordPayment } from '@/services/billingService';
 import {
-  deleteCustomerIfNoHistory,
+  deleteCustomerWithOptions,
   getCustomerById,
   listCustomerRateHistory,
   toggleCustomerActive,
@@ -56,6 +57,7 @@ export const CustomerDetailPage: React.FC = () => {
 
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // Payment Received modal
   const [payOpen, setPayOpen] = useState(false);
@@ -134,22 +136,22 @@ export const CustomerDetailPage: React.FC = () => {
     }
   };
 
-  const handleSafeDelete = async () => {
+  const handleConfirmDelete = async (mode: 'customer_only' | 'all_data') => {
+    setDeleting(true);
     try {
-      const result = await deleteCustomerIfNoHistory(vendorProfile.id, customer.id);
+      const res = await deleteCustomerWithOptions(vendorProfile.id, customer.id, mode);
       setConfirmDelete(false);
-      if (result === 'deleted') {
-        showToast('Customer deleted (no history existed).', 'success');
-        navigate('/customers', { replace: true });
-      } else {
-        showToast(
-          'Customer has transaction history, so they were marked Inactive instead of deleted.',
-          'info'
-        );
-        await loadData();
-      }
+      showToast(
+        mode === 'all_data'
+          ? `Deleted ${customer.name} (${res.entriesDeleted} entries, ${res.billsDeleted} bills cleared).`
+          : `Deleted customer ${customer.name}.`,
+        'success'
+      );
+      navigate('/customers', { replace: true });
     } catch (err) {
-      showToast((err as Error).message || 'Action failed.', 'error');
+      showToast((err as Error).message || 'Could not delete customer.', 'error');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -235,7 +237,18 @@ export const CustomerDetailPage: React.FC = () => {
           <div className="w-16 h-16 rounded-full bg-[#087F5B]/12 text-[#087F5B] font-extrabold text-2xl flex items-center justify-center border-2 border-[#087F5B]/20">
             {customer.name.slice(0, 1).toUpperCase()}
           </div>
-          <h1 className="mt-2.5 text-xl font-bold text-[#17231F]">{customer.name}</h1>
+          <div className="flex items-center gap-2 mt-2.5">
+            <h1 className="text-xl font-bold text-[#17231F]">{customer.name}</h1>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                customer.transactionType === 'purchase'
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-[#087F5B]/10 text-[#087F5B]'
+              }`}
+            >
+              {customer.transactionType === 'purchase' ? 'Purchase' : 'Sell'}
+            </span>
+          </div>
           <div className="mt-1 flex flex-wrap items-center justify-center gap-2 text-xs text-[#64748B]">
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F6F8F6] border border-[#E2E8F0] font-semibold text-[#17231F]">
               {isDayNight ? (
@@ -296,7 +309,9 @@ export const CustomerDetailPage: React.FC = () => {
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-xs font-semibold text-[#64748B] uppercase tracking-wider">
-                Account Balance
+                {customer.transactionType === 'purchase'
+                  ? 'Amount Payable (Purchase)'
+                  : 'Account Balance'}
               </p>
               <p
                 className={`text-2xl font-extrabold tabular-nums mt-1 ${
@@ -355,9 +370,17 @@ export const CustomerDetailPage: React.FC = () => {
                       : `${formatLitres(sub.defaultQuantityMl)} / day`}
                   </p>
                 </div>
-                <span className="px-2.5 py-1 rounded-xl bg-[#087F5B]/10 text-[#087F5B] text-xs font-bold tabular-nums">
-                  {formatINR(sub.ratePaisePerLitre)}/L
-                </span>
+                <div className="text-right shrink-0">
+                  <span className="px-2.5 py-1 rounded-xl bg-[#087F5B]/10 text-[#087F5B] text-xs font-bold tabular-nums">
+                    {formatINR(sub.ratePaisePerLitre)}/L
+                  </span>
+                  {sub.hikeRatePaisePerLitre && sub.hikeEffectiveFrom && (
+                    <p className="text-[10px] font-semibold text-[#B45309] mt-1">
+                      Hike {formatINR(sub.hikeRatePaisePerLitre)}/L from{' '}
+                      {formatDisplayDate(sub.hikeEffectiveFrom)}
+                    </p>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -654,13 +677,10 @@ export const CustomerDetailPage: React.FC = () => {
         onCancel={() => setConfirmDeactivate(false)}
       />
 
-      <ConfirmDialog
-        open={confirmDelete}
-        title="Remove Customer?"
-        description="Customers with milk entries, bills, or payments cannot be permanently deleted — they will be safely marked Inactive instead."
-        confirmLabel="Continue"
-        variant="danger"
-        onConfirm={() => void handleSafeDelete()}
+      <DeleteCustomerModal
+        customer={confirmDelete ? customer : null}
+        loading={deleting}
+        onConfirm={(mode) => void handleConfirmDelete(mode)}
         onCancel={() => setConfirmDelete(false)}
       />
     </div>

@@ -306,4 +306,142 @@ describe('Billing Engine & Historical Rate Accuracy', () => {
     expect(res.totalQtyMl).toBe(20000); // 2L + 0L + 14L + 4L
     expect(res.totalValuePaise).toBe(121300); // 120 + 0 + 848 + 245
   });
+
+  it('resolves updated rate from effective date onward while preserving historical rate and isolating Sell vs Purchase', () => {
+    const rateHistory: CustomerRateHistory[] = [
+      {
+        id: 'r1',
+        vendorId: 'vendor_1',
+        customerId: sampleCustomer.id,
+        milkTypeId: 'milk_cow',
+        milkTypeName: 'Cow Milk',
+        ratePaisePerLitre: 6000,
+        effectiveFrom: '2026-12-01',
+        createdAt: '2026-12-01T08:00:00Z',
+      },
+      {
+        id: 'r2',
+        vendorId: 'vendor_1',
+        customerId: sampleCustomer.id,
+        milkTypeId: 'milk_cow',
+        milkTypeName: 'Cow Milk',
+        ratePaisePerLitre: 6500,
+        effectiveFrom: '2026-12-15',
+        createdAt: '2026-12-15T08:00:00Z',
+      },
+      // Same-day override: ₹70 replaces ₹65 on 2026-12-15 when created later
+      {
+        id: 'r3',
+        vendorId: 'vendor_1',
+        customerId: sampleCustomer.id,
+        milkTypeId: 'milk_cow',
+        milkTypeName: 'Cow Milk',
+        ratePaisePerLitre: 7000,
+        effectiveFrom: '2026-12-28',
+        createdAt: '2026-12-28T10:05:00Z',
+      },
+      {
+        id: 'r4_older_same_day',
+        vendorId: 'vendor_1',
+        customerId: sampleCustomer.id,
+        milkTypeId: 'milk_cow',
+        milkTypeName: 'Cow Milk',
+        ratePaisePerLitre: 6500,
+        effectiveFrom: '2026-12-28',
+        createdAt: '2026-12-28T09:00:00Z',
+      },
+    ];
+
+    expect(
+      resolveEffectiveRatePaise('2026-12-10', sampleCustomer, 'milk_cow', rateHistory, 7000)
+    ).toBe(6000);
+    expect(
+      resolveEffectiveRatePaise('2026-12-15', sampleCustomer, 'milk_cow', rateHistory, 7000)
+    ).toBe(6500);
+    expect(
+      resolveEffectiveRatePaise('2026-12-28', sampleCustomer, 'milk_cow', rateHistory, 7000)
+    ).toBe(7000);
+
+    // Scheduled Rate Hike on subscription overrides base rate only on/after hikeEffectiveFrom
+    const customerWithHike: Customer = {
+      ...sampleCustomer,
+      subscriptions: [
+        {
+          milkTypeId: 'milk_cow',
+          milkTypeName: 'Cow Milk',
+          defaultQuantityMl: 2000,
+          ratePaisePerLitre: 6500,
+          hikeRatePaisePerLitre: 6800,
+          hikeEffectiveFrom: '2027-01-01',
+        },
+      ],
+    };
+    const decRateHistory: CustomerRateHistory[] = [
+      {
+        id: 'base1',
+        vendorId: 'vendor_1',
+        customerId: customerWithHike.id,
+        milkTypeId: 'milk_cow',
+        milkTypeName: 'Cow Milk',
+        ratePaisePerLitre: 6500,
+        effectiveFrom: '2026-12-01',
+        isHike: false,
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ];
+    expect(
+      resolveEffectiveRatePaise('2026-12-28', customerWithHike, 'milk_cow', decRateHistory, 6500)
+    ).toBe(6500);
+    expect(
+      resolveEffectiveRatePaise('2027-01-01', customerWithHike, 'milk_cow', decRateHistory, 6500)
+    ).toBe(6800);
+
+    // Customers without transactionType default to Sell; Purchase customers stay separated
+    const customers: Customer[] = [
+      { ...sampleCustomer, id: 'sell_legacy' },
+      { ...sampleCustomer, id: 'buy_1', transactionType: 'purchase' },
+    ];
+    const purchaseIds = new Set(
+      customers.filter((c) => c.transactionType === 'purchase').map((c) => c.id)
+    );
+    const allEntries: MilkEntry[] = [
+      {
+        id: 'e_sell',
+        vendorId: 'vendor_1',
+        customerId: 'sell_legacy',
+        customerName: 'Rahul',
+        milkTypeId: 'milk_cow',
+        milkTypeName: 'Cow Milk',
+        date: '2026-12-20',
+        quantityMl: 2000,
+        ratePaisePerLitre: 6500,
+        amountPaise: 13000,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'e_buy',
+        vendorId: 'vendor_1',
+        customerId: 'buy_1',
+        customerName: 'Supplier',
+        milkTypeId: 'milk_cow',
+        milkTypeName: 'Cow Milk',
+        date: '2026-12-20',
+        quantityMl: 5000,
+        ratePaisePerLitre: 5000,
+        amountPaise: 25000,
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+
+    const sellTotals = computeTotalMilkSelling(
+      allEntries.filter((e) => !purchaseIds.has(e.customerId))
+    );
+    const purchaseTotals = computeTotalMilkSelling(
+      allEntries.filter((e) => purchaseIds.has(e.customerId))
+    );
+    expect(sellTotals).toEqual({ totalQtyMl: 2000, totalValuePaise: 13000 });
+    expect(purchaseTotals).toEqual({ totalQtyMl: 5000, totalValuePaise: 25000 });
+  });
 });

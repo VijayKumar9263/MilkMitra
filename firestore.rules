@@ -72,7 +72,7 @@ service cloud.firestore {
       allow list: if false;
       allow create, update: if isActiveVendor(request.resource.data.vendorId)
         && request.resource.data.billId is string;
-      allow delete: if false;
+      allow delete: if isActiveVendor(resource.data.vendorId);
     }
 
     // Vendor root document
@@ -143,7 +143,7 @@ service cloud.firestore {
           && request.resource.data.milkTypeId is string
           && isValidNonNegativeInt(request.resource.data.ratePaisePerLitre)
           && isValidDateString(request.resource.data.effectiveFrom);
-        allow delete: if false;
+        allow delete: if isActiveVendor(vendorId);
       }
 
       // Daily Milk Entries (deterministic IDs prevent duplicate customer+date+milkType)
@@ -192,7 +192,7 @@ service cloud.firestore {
           && request.resource.data.customerId == resource.data.customerId
           && isValidNonNegativeInt(request.resource.data.paidPaise)
           && request.resource.data.status in ['draft', 'finalized', 'unpaid', 'partially_paid', 'paid', 'revised', 'cancelled'];
-        allow delete: if false;
+        allow delete: if isActiveVendor(vendorId);
       }
 
       // Payments (strictly positive integer paise, immutable delete)
@@ -205,7 +205,7 @@ service cloud.firestore {
           && isValidDateString(request.resource.data.paymentDate)
           && request.resource.data.method in ['upi', 'cash', 'bank_transfer', 'other'];
         allow update: if false;
-        allow delete: if false;
+        allow delete: if isActiveVendor(vendorId);
       }
 
       // Vendor Audit Logs (append-only)

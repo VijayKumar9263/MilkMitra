@@ -8,16 +8,19 @@ import {
   Power,
   Search,
   Sun,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CowMilkingLoader } from '@/components/ui/CowMilkingLoader';
+import { DeleteCustomerModal } from '@/components/ui/DeleteCustomerModal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import {
   createCustomer,
+  deleteCustomerWithOptions,
   listCustomers,
   toggleCustomerActive,
   updateCustomer,
@@ -36,6 +39,7 @@ import type {
   Customer,
   CustomerEntryMode,
   CustomerMilkSubscription,
+  CustomerTransactionType,
   MilkType,
 } from '@/types';
 
@@ -46,6 +50,8 @@ interface SubDraft {
   defaultLitres: string;
   eveningLitres: string;
   rateRupees: string;
+  hikeRateRupees: string;
+  hikeEffectiveFrom: string;
 }
 
 interface FieldErrors {
@@ -65,6 +71,7 @@ export const CustomersPage: React.FC = () => {
   const [milkTypes, setMilkTypes] = useState<MilkType[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
+  const [typeFilter, setTypeFilter] = useState<'all' | CustomerTransactionType>('all');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
@@ -75,12 +82,16 @@ export const CustomersPage: React.FC = () => {
   const [statusToggleTarget, setStatusToggleTarget] = useState<Customer | null>(null);
   const [togglingStatus, setTogglingStatus] = useState(false);
 
+  // 2-Option Delete Customer Modal
+  const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null);
+  const [deletingCustomer, setDeletingCustomer] = useState(false);
+
   const [name, setName] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [address, setAddress] = useState('');
+  const [transactionType, setTransactionType] = useState<CustomerTransactionType>('sell');
   const [entryMode, setEntryMode] = useState<CustomerEntryMode>('combined');
   const [joiningDate, setJoiningDate] = useState(getTodayISO());
-  const [rateEffectiveDate, setRateEffectiveDate] = useState(getTodayISO());
   const [notes, setNotes] = useState('');
   const [subDrafts, setSubDrafts] = useState<SubDraft[]>([]);
 
@@ -111,9 +122,9 @@ export const CustomersPage: React.FC = () => {
     setName('');
     setWhatsappNumber('');
     setAddress('');
+    setTransactionType('sell');
     setEntryMode('combined');
     setJoiningDate(getTodayISO());
-    setRateEffectiveDate(getTodayISO());
     setNotes('');
     const activeTypes = milkTypes.filter((m) => m.isActive);
     setSubDrafts(
@@ -124,6 +135,8 @@ export const CustomersPage: React.FC = () => {
         defaultLitres: '1',
         eveningLitres: '1',
         rateRupees: paiseToRupees(mt.defaultRatePaise).toString(),
+        hikeRateRupees: '',
+        hikeEffectiveFrom: '',
       }))
     );
     setModalOpen(true);
@@ -142,6 +155,7 @@ export const CustomersPage: React.FC = () => {
     setName(customer.name);
     setWhatsappNumber(customer.whatsappNumber || customer.mobileNumber || '');
     setAddress(customer.address || '');
+    setTransactionType(customer.transactionType === 'purchase' ? 'purchase' : 'sell');
     const inferredMode: CustomerEntryMode =
       customer.entryMode ||
       (customer.subscriptions?.some((s) => (s.eveningQuantityMl || 0) > 0)
@@ -149,7 +163,6 @@ export const CustomersPage: React.FC = () => {
         : 'combined');
     setEntryMode(inferredMode);
     setJoiningDate(customer.joiningDate);
-    setRateEffectiveDate(getTodayISO());
     setNotes(customer.notes || '');
 
     const relevantTypes = milkTypes.filter(
@@ -171,6 +184,10 @@ export const CustomersPage: React.FC = () => {
           rateRupees: existingSub
             ? paiseToRupees(existingSub.ratePaisePerLitre).toString()
             : paiseToRupees(mt.defaultRatePaise).toString(),
+          hikeRateRupees: existingSub?.hikeRatePaisePerLitre
+            ? paiseToRupees(existingSub.hikeRatePaisePerLitre).toString()
+            : '',
+          hikeEffectiveFrom: existingSub?.hikeEffectiveFrom || '',
         };
       })
     );
@@ -217,6 +234,24 @@ export const CustomersPage: React.FC = () => {
         nextErrors.subscriptions = `Rate for ${draft.milkTypeName} must be between ₹1 and ₹2000/L.`;
         break;
       }
+
+      const hikeTrimmed = draft.hikeRateRupees.trim();
+      let hikeRatePaise: number | undefined;
+      let hikeEffectiveFrom: string | undefined;
+      if (hikeTrimmed !== '') {
+        const parsedHike = parseFloat(hikeTrimmed);
+        if (!Number.isFinite(parsedHike) || parsedHike < 1 || parsedHike > 2000) {
+          nextErrors.subscriptions = `Rate Hike for ${draft.milkTypeName} must be between ₹1 and ₹2000/L.`;
+          break;
+        }
+        if (!draft.hikeEffectiveFrom || !/^\d{4}-\d{2}-\d{2}$/.test(draft.hikeEffectiveFrom)) {
+          nextErrors.subscriptions = `Select an Effective Date for ${draft.milkTypeName} Rate Hike.`;
+          break;
+        }
+        hikeRatePaise = rupeesToPaise(parsedHike);
+        hikeEffectiveFrom = draft.hikeEffectiveFrom;
+      }
+
       subscriptions.push({
         milkTypeId: draft.milkTypeId,
         milkTypeName: draft.milkTypeName,
@@ -225,6 +260,9 @@ export const CustomersPage: React.FC = () => {
           ? { eveningQuantityMl: litresToMl(eveLitres) }
           : {}),
         ratePaisePerLitre: rupeesToPaise(rateRupees),
+        ...(hikeRatePaise && hikeEffectiveFrom
+          ? { hikeRatePaisePerLitre: hikeRatePaise, hikeEffectiveFrom }
+          : {}),
       });
     }
 
@@ -246,6 +284,7 @@ export const CustomersPage: React.FC = () => {
         mobileNumber: whatsappNumber.trim(),
         whatsappNumber: whatsappNumber.trim(),
         address: address.trim(),
+        transactionType,
         entryMode,
         subscriptions,
         joiningDate,
@@ -253,7 +292,7 @@ export const CustomersPage: React.FC = () => {
       };
 
       if (editingCustomer) {
-        await updateCustomer(vendorProfile.id, editingCustomer.id, payload, rateEffectiveDate);
+        await updateCustomer(vendorProfile.id, editingCustomer.id, payload);
         showToast(`Updated ${payload.name}`, 'success');
       } else {
         await createCustomer(vendorProfile.id, payload);
@@ -290,11 +329,34 @@ export const CustomersPage: React.FC = () => {
     }
   };
 
+  const handleConfirmDeleteCustomer = async (mode: 'customer_only' | 'all_data') => {
+    if (!vendorProfile || !deleteTarget) return;
+    setDeletingCustomer(true);
+    try {
+      const res = await deleteCustomerWithOptions(vendorProfile.id, deleteTarget.id, mode);
+      showToast(
+        mode === 'all_data'
+          ? `Deleted ${deleteTarget.name} (${res.entriesDeleted} entries, ${res.billsDeleted} bills cleared).`
+          : `Deleted customer ${deleteTarget.name}.`,
+        'success'
+      );
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      showToast((err as Error).message || 'Could not delete customer.', 'error');
+    } finally {
+      setDeletingCustomer(false);
+    }
+  };
+
   const filteredCustomers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return customers.filter((c) => {
       if (statusFilter === 'active' && !c.isActive) return false;
       if (statusFilter === 'inactive' && c.isActive) return false;
+      const cType: CustomerTransactionType =
+        c.transactionType === 'purchase' ? 'purchase' : 'sell';
+      if (typeFilter !== 'all' && cType !== typeFilter) return false;
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
@@ -303,7 +365,7 @@ export const CustomersPage: React.FC = () => {
         c.address.toLowerCase().includes(q)
       );
     });
-  }, [customers, search, statusFilter]);
+  }, [customers, search, statusFilter, typeFilter]);
 
   return (
     <div className="space-y-4">
@@ -337,21 +399,42 @@ export const CustomersPage: React.FC = () => {
           />
         </div>
 
-        <div className="inline-flex rounded-xl bg-white border border-[#E2E8F0] p-1 self-start">
-          {(['active', 'inactive', 'all'] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setStatusFilter(tab)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors ${
-                statusFilter === tab
-                  ? 'bg-[#087F5B] text-white'
-                  : 'text-[#64748B] hover:text-[#17231F]'
-              }`}
-            >
-              {tab}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl bg-white border border-[#E2E8F0] p-1 self-start">
+            {(['active', 'inactive', 'all'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setStatusFilter(tab)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors ${
+                  statusFilter === tab
+                    ? 'bg-[#087F5B] text-white'
+                    : 'text-[#64748B] hover:text-[#17231F]'
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex rounded-xl bg-white border border-[#E2E8F0] p-1 self-start">
+            {(['all', 'sell', 'purchase'] as const).map((tp) => (
+              <button
+                key={tp}
+                type="button"
+                onClick={() => setTypeFilter(tp)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors ${
+                  typeFilter === tp
+                    ? tp === 'purchase'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-[#087F5B] text-white'
+                    : 'text-[#64748B] hover:text-[#17231F]'
+                }`}
+              >
+                {tp}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -396,10 +479,19 @@ export const CustomersPage: React.FC = () => {
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <p className="text-sm sm:text-base font-bold text-[#17231F] truncate">
                         {customer.name}
                       </p>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          customer.transactionType === 'purchase'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-[#087F5B]/10 text-[#087F5B]'
+                        }`}
+                      >
+                        {customer.transactionType === 'purchase' ? 'Purchase' : 'Sell'}
+                      </span>
                       {isDayNight && (
                         <Moon
                           className="w-3.5 h-3.5 text-indigo-500 shrink-0"
@@ -419,12 +511,12 @@ export const CustomersPage: React.FC = () => {
                   </div>
                 </Link>
 
-                {/* Clean Card Action Controls: Active/Inactive Toggle + Edit + Detail Chevron */}
-                <div className="flex items-center gap-1.5 shrink-0">
+                {/* Clean Card Action Controls: Active/Inactive Toggle + Edit + Delete + Detail Chevron */}
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setStatusToggleTarget(customer)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors ${
+                    className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-[11px] font-bold border transition-colors ${
                       customer.isActive
                         ? 'bg-[#16A34A]/10 text-[#16A34A] border-[#16A34A]/30 hover:bg-[#16A34A]/15'
                         : 'bg-slate-100 text-[#64748B] border-[#E2E8F0] hover:bg-slate-200'
@@ -432,7 +524,9 @@ export const CustomersPage: React.FC = () => {
                     title={customer.isActive ? 'Mark Inactive' : 'Mark Active'}
                   >
                     <Power className="w-3 h-3" />
-                    <span>{customer.isActive ? 'Active' : 'Inactive'}</span>
+                    <span className="hidden sm:inline">
+                      {customer.isActive ? 'Active' : 'Inactive'}
+                    </span>
                   </button>
 
                   <button
@@ -442,6 +536,15 @@ export const CustomersPage: React.FC = () => {
                     aria-label={`Edit ${customer.name}`}
                   >
                     <Edit2 className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(customer)}
+                    className="p-2 rounded-xl border border-[#DC2626]/25 text-[#DC2626] hover:bg-[#DC2626]/5"
+                    aria-label={`Delete ${customer.name}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
 
                   <Link
@@ -519,6 +622,37 @@ export const CustomersPage: React.FC = () => {
                   placeholder="e.g. Flat 202, Shanti Residency"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#087F5B]"
                 />
+              </div>
+
+              {/* 1-word Type Label: Sell or Purchase */}
+              <div className="space-y-1.5">
+                <span className="block text-xs font-semibold text-[#17231F]">
+                  Type <span className="text-[#DC2626]">*</span>
+                </span>
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#F6F8F6] border border-[#E2E8F0]">
+                  <button
+                    type="button"
+                    onClick={() => setTransactionType('sell')}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
+                      transactionType === 'sell'
+                        ? 'bg-[#087F5B] text-white shadow-xs'
+                        : 'text-[#64748B] hover:text-[#17231F]'
+                    }`}
+                  >
+                    Sell
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTransactionType('purchase')}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
+                      transactionType === 'purchase'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-[#64748B] hover:text-[#17231F]'
+                    }`}
+                  >
+                    Purchase
+                  </button>
+                </div>
               </div>
 
               {/* Clean Segmented Delivery Schedule Control */}
@@ -606,77 +740,158 @@ export const CustomersPage: React.FC = () => {
                       </label>
 
                       {sub.enabled && (
-                        <div
-                          className={`mt-2.5 grid gap-2 ${
-                            entryMode === 'day_night' ? 'grid-cols-3' : 'grid-cols-2'
-                          }`}
-                        >
-                          <div>
-                            <label className="block text-[11px] text-[#64748B] mb-1">
-                              {entryMode === 'day_night' ? 'Day Qty (L)' : 'Daily Qty (L)'}{' '}
-                              <span className="text-[#DC2626]">*</span>
-                            </label>
-                            <input
-                              type="number"
-                              step="0.25"
-                              min="0.1"
-                              max="500"
-                              value={sub.defaultLitres}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setSubDrafts((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, defaultLitres: val } : item
-                                  )
-                                );
-                              }}
-                              className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] text-sm font-semibold"
-                            />
-                          </div>
-                          {entryMode === 'day_night' && (
+                        <div className="mt-2.5 space-y-2.5">
+                          <div
+                            className={`grid gap-2 ${
+                              entryMode === 'day_night' ? 'grid-cols-3' : 'grid-cols-2'
+                            }`}
+                          >
                             <div>
                               <label className="block text-[11px] text-[#64748B] mb-1">
-                                Night Qty (L)
+                                {entryMode === 'day_night' ? 'Day Qty (L)' : 'Daily Qty (L)'}{' '}
+                                <span className="text-[#DC2626]">*</span>
                               </label>
                               <input
                                 type="number"
                                 step="0.25"
-                                min="0"
+                                min="0.1"
                                 max="500"
-                                placeholder="0"
-                                value={sub.eveningLitres}
+                                value={sub.defaultLitres}
                                 onChange={(e) => {
                                   const val = e.target.value;
                                   setSubDrafts((prev) =>
                                     prev.map((item, i) =>
-                                      i === idx ? { ...item, eveningLitres: val } : item
+                                      i === idx ? { ...item, defaultLitres: val } : item
                                     )
                                   );
                                 }}
                                 className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] text-sm font-semibold"
                               />
                             </div>
-                          )}
-                          <div>
-                            <label className="block text-[11px] text-[#64748B] mb-1">
-                              Rate (₹/L) <span className="text-[#DC2626]">*</span>
-                            </label>
-                            <input
-                              type="number"
-                              step="0.5"
-                              min="1"
-                              max="2000"
-                              value={sub.rateRupees}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setSubDrafts((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, rateRupees: val } : item
-                                  )
-                                );
-                              }}
-                              className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] text-sm font-semibold"
-                            />
+                            {entryMode === 'day_night' && (
+                              <div>
+                                <label className="block text-[11px] text-[#64748B] mb-1">
+                                  Night Qty (L)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.25"
+                                  min="0"
+                                  max="500"
+                                  placeholder="0"
+                                  value={sub.eveningLitres}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setSubDrafts((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, eveningLitres: val } : item
+                                      )
+                                    );
+                                  }}
+                                  className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] text-sm font-semibold"
+                                />
+                              </div>
+                            )}
+                            <div>
+                              <label className="block text-[11px] text-[#64748B] mb-1">
+                                Rate (₹/L) <span className="text-[#DC2626]">*</span>
+                              </label>
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="1"
+                                max="2000"
+                                value={sub.rateRupees}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSubDrafts((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, rateRupees: val } : item
+                                    )
+                                  );
+                                }}
+                                className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] text-sm font-semibold"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Optional Scheduled Rate Hike */}
+                          <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-[#17231F]">
+                                Rate Hike{' '}
+                                <span className="font-normal text-[#64748B]">(Optional)</span>
+                              </span>
+                              {(sub.hikeRateRupees || sub.hikeEffectiveFrom) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSubDrafts((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx
+                                          ? { ...item, hikeRateRupees: '', hikeEffectiveFrom: '' }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                  className="text-[10px] font-semibold text-[#DC2626] hover:underline"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] text-[#64748B] mb-1">
+                                  Hike Rate (₹/L)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="1"
+                                  max="2000"
+                                  placeholder="e.g. 68"
+                                  value={sub.hikeRateRupees}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setSubDrafts((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, hikeRateRupees: val } : item
+                                      )
+                                    );
+                                  }}
+                                  className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-[10px] text-[#64748B] mb-1">
+                                  Effective From
+                                  {sub.hikeRateRupees.trim() !== '' && (
+                                    <span className="text-[#DC2626]"> *</span>
+                                  )}
+                                </label>
+                                <input
+                                  type="date"
+                                  value={sub.hikeEffectiveFrom}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setSubDrafts((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, hikeEffectiveFrom: val } : item
+                                      )
+                                    );
+                                  }}
+                                  className="w-full px-2 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs"
+                                />
+                              </div>
+                            </div>
+
+                            <p className="text-[10px] text-[#64748B] leading-snug">
+                              Editing Rate above updates existing entries. Use Rate Hike to apply a
+                              new price only from the effective date onward.
+                            </p>
                           </div>
                         </div>
                       )}
@@ -685,23 +900,6 @@ export const CustomersPage: React.FC = () => {
                 )}
                 {errors.subscriptions && (
                   <p className="text-xs text-[#DC2626]">{errors.subscriptions}</p>
-                )}
-
-                {editingCustomer && (
-                  <div>
-                    <label className="block text-[11px] font-semibold text-[#17231F] mb-1">
-                      Rate Change Effective From
-                    </label>
-                    <input
-                      type="date"
-                      value={rateEffectiveDate}
-                      onChange={(e) => setRateEffectiveDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs"
-                    />
-                    <p className="mt-1 text-[11px] text-[#64748B]">
-                      Past entries and bills always retain their original rate snapshot.
-                    </p>
-                  </div>
                 )}
               </div>
 
@@ -771,6 +969,13 @@ export const CustomersPage: React.FC = () => {
         loading={togglingStatus}
         onConfirm={() => void handleConfirmToggleStatus()}
         onCancel={() => setStatusToggleTarget(null)}
+      />
+
+      <DeleteCustomerModal
+        customer={deleteTarget}
+        loading={deletingCustomer}
+        onConfirm={(mode) => void handleConfirmDeleteCustomer(mode)}
+        onCancel={() => setDeleteTarget(null)}
       />
     </div>
   );

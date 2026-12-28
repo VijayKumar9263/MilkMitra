@@ -311,70 +311,83 @@ export const BillsPage: React.FC = () => {
         />
       ) : (
         <div className="space-y-2.5">
-          {filteredBills.map((bill) => (
-            <div
-              key={bill.id}
-              className="rounded-2xl bg-white border border-[#E2E8F0] p-4 shadow-xs space-y-3"
-            >
-              <Link to={`/bills/${bill.id}`} className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-base font-bold text-[#17231F] truncate">
-                      {bill.customerName}
+          {filteredBills.map((bill) => {
+            const billCustomer = customers.find((c) => c.id === bill.customerId);
+            const isPurchase = billCustomer?.transactionType === 'purchase';
+            return (
+              <div
+                key={bill.id}
+                className="rounded-2xl bg-white border border-[#E2E8F0] p-4 shadow-xs space-y-3"
+              >
+                <Link to={`/bills/${bill.id}`} className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-base font-bold text-[#17231F] truncate">
+                        {bill.customerName}
+                      </p>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          isPurchase
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-[#087F5B]/10 text-[#087F5B]'
+                        }`}
+                      >
+                        {isPurchase ? 'Purchase' : 'Sell'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          bill.status === 'paid'
+                            ? 'bg-[#16A34A]/10 text-[#16A34A]'
+                            : bill.status === 'partially_paid'
+                              ? 'bg-[#F59E0B]/15 text-[#B45309]'
+                              : 'bg-[#DC2626]/10 text-[#DC2626]'
+                        }`}
+                      >
+                        {bill.status.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      {bill.billNumber} • {formatDisplayDate(bill.periodStart)} –{' '}
+                      {formatDisplayDate(bill.periodEnd)}
                     </p>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        bill.status === 'paid'
-                          ? 'bg-[#16A34A]/10 text-[#16A34A]'
-                          : bill.status === 'partially_paid'
-                            ? 'bg-[#F59E0B]/15 text-[#B45309]'
-                            : 'bg-[#DC2626]/10 text-[#DC2626]'
-                      }`}
-                    >
-                      {bill.status.replace('_', ' ')}
-                    </span>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      Total Milk: {formatLitres(bill.totalQuantityMl)}
+                    </p>
                   </div>
-                  <p className="text-xs text-[#64748B] mt-0.5">
-                    {bill.billNumber} • {formatDisplayDate(bill.periodStart)} –{' '}
-                    {formatDisplayDate(bill.periodEnd)}
-                  </p>
-                  <p className="text-xs text-[#64748B] mt-0.5">
-                    Total Milk: {formatLitres(bill.totalQuantityMl)}
-                  </p>
-                </div>
 
-                <div className="text-right shrink-0">
-                  <p className="text-base font-bold text-[#17231F] tabular-nums">
-                    {formatINR(bill.finalPayablePaise)}
-                  </p>
-                  {bill.remainingPaise > 0 && (
-                    <p className="text-xs font-semibold text-[#DC2626] tabular-nums">
-                      Due: {formatINR(bill.remainingPaise)}
+                  <div className="text-right shrink-0">
+                    <p className="text-base font-bold text-[#17231F] tabular-nums">
+                      {formatINR(bill.finalPayablePaise)}
                     </p>
+                    {bill.remainingPaise > 0 && (
+                      <p className="text-xs font-semibold text-[#DC2626] tabular-nums">
+                        {isPurchase ? 'Payable' : 'Due'}: {formatINR(bill.remainingPaise)}
+                      </p>
+                    )}
+                  </div>
+                </Link>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0]">
+                  <Link
+                    to={`/bills/${bill.id}`}
+                    className="text-xs font-semibold text-[#087F5B] hover:underline"
+                  >
+                    Open Bill &amp; PDF →
+                  </Link>
+                  {bill.remainingPaise > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openPaymentReceivedModal(bill)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#087F5B] text-white text-xs font-bold hover:bg-[#066347]"
+                    >
+                      <IndianRupee className="w-3.5 h-3.5" />
+                      {isPurchase ? 'Payment Paid' : 'Payment Received'}
+                    </button>
                   )}
                 </div>
-              </Link>
-
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0]">
-                <Link
-                  to={`/bills/${bill.id}`}
-                  className="text-xs font-semibold text-[#087F5B] hover:underline"
-                >
-                  Open Bill &amp; PDF →
-                </Link>
-                {bill.remainingPaise > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => openPaymentReceivedModal(bill)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#087F5B] text-white text-xs font-bold hover:bg-[#066347]"
-                  >
-                    <IndianRupee className="w-3.5 h-3.5" />
-                    Payment Received
-                  </button>
-                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

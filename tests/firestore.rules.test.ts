@@ -223,7 +223,7 @@ describe.skipIf(!RUN_RULES_TESTS)('Firestore Multi-Tenant Security Rules', () =>
         method: 'upi',
       })
     );
-    // Positive integer payment succeeds, delete fails
+    // Positive integer payment succeeds; another/suspended vendor cannot delete it, active owner can
     await assertSucceeds(
       setDoc(doc(dbActive, 'vendors/vendorActive/payments/p2'), {
         vendorId: 'vendorActive',
@@ -233,7 +233,8 @@ describe.skipIf(!RUN_RULES_TESTS)('Firestore Multi-Tenant Security Rules', () =>
         method: 'upi',
       })
     );
-    await assertFails(deleteDoc(doc(dbActive, 'vendors/vendorActive/payments/p2')));
+    await assertFails(deleteDoc(doc(dbSusp, 'vendors/vendorActive/payments/p2')));
+    await assertSucceeds(deleteDoc(doc(dbActive, 'vendors/vendorActive/payments/p2')));
   });
 
   it('allows Super Admin to manage vendor status and platform audit logs', async () => {

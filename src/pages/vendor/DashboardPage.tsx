@@ -123,17 +123,39 @@ export const DashboardPage: React.FC = () => {
     return <CowMilkingLoader label="Loading your dairy dashboard..." size="lg" />;
   }
 
-  const activeCustomers = customers.filter((c) => c.isActive);
+  const purchaseCustomerIds = new Set(
+    customers.filter((c) => c.transactionType === 'purchase').map((c) => c.id)
+  );
+  const sellCustomers = customers.filter((c) => c.transactionType !== 'purchase');
+  const purchaseCustomers = customers.filter((c) => c.transactionType === 'purchase');
+  const activeSellCustomers = sellCustomers.filter((c) => c.isActive);
+
+  const sellEntries = allEntries.filter((e) => !purchaseCustomerIds.has(e.customerId));
+  const purchaseEntries = allEntries.filter((e) => purchaseCustomerIds.has(e.customerId));
+  const sellPeriodEntries = periodEntries.filter((e) => !purchaseCustomerIds.has(e.customerId));
+
+  const sellBills = bills.filter((b) => !purchaseCustomerIds.has(b.customerId));
+  const purchaseBills = bills.filter((b) => purchaseCustomerIds.has(b.customerId));
 
   const { totalQtyMl: totalSellingQtyMl, totalValuePaise: totalSellingPaise } =
-    computeTotalMilkSelling(allEntries);
+    computeTotalMilkSelling(sellEntries);
 
-  const periodQtyMl = periodEntries.reduce((sum, e) => sum + e.quantityMl, 0);
-  const periodValuePaise = periodEntries.reduce((sum, e) => sum + e.amountPaise, 0);
+  const { totalQtyMl: totalPurchaseQtyMl, totalValuePaise: totalPurchasePaise } =
+    computeTotalMilkSelling(purchaseEntries);
 
-  const totalOutstandingPaise = bills
+  const periodQtyMl = sellPeriodEntries.reduce((sum, e) => sum + e.quantityMl, 0);
+  const periodValuePaise = sellPeriodEntries.reduce((sum, e) => sum + e.amountPaise, 0);
+
+  const totalOutstandingPaise = sellBills
     .filter((b) => b.status === 'unpaid' || b.status === 'partially_paid' || b.status === 'finalized')
     .reduce((sum, b) => sum + Math.max(0, b.remainingPaise), 0);
+
+  const totalPurchasePayablePaise = purchaseBills
+    .filter((b) => b.status === 'unpaid' || b.status === 'partially_paid' || b.status === 'finalized')
+    .reduce((sum, b) => sum + Math.max(0, b.remainingPaise), 0);
+
+  const hasPurchaseData =
+    purchaseCustomers.length > 0 || purchaseEntries.length > 0 || purchaseBills.length > 0;
 
   return (
     <div className="space-y-5">
@@ -160,7 +182,7 @@ export const DashboardPage: React.FC = () => {
               {formatINR(totalSellingPaise)}
             </p>
             <p className="text-xs font-semibold text-emerald-100 mt-0.5 tabular-nums">
-              Total Sold: {formatLitres(totalSellingQtyMl)} • {customers.length} customer(s)
+              Total Sold: {formatLitres(totalSellingQtyMl)} • {sellCustomers.length} customer(s)
             </p>
           </div>
         </div>
@@ -174,6 +196,36 @@ export const DashboardPage: React.FC = () => {
           Add Entry
         </button>
       </div>
+
+      {/* Separate Purchase Summary Card (shown when Purchase customers/entries exist) */}
+      {hasPurchaseData && (
+        <div className="rounded-2xl bg-amber-50/90 border border-amber-200 p-4 flex items-center justify-between gap-3 shadow-xs">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-bold text-amber-900">Total Milk Purchased</p>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-200/70 text-amber-900">
+                Purchase
+              </span>
+            </div>
+            <p className="text-2xl font-extrabold text-[#17231F] tabular-nums mt-0.5">
+              {formatINR(totalPurchasePaise)}
+            </p>
+            <p className="text-xs font-medium text-amber-900/80 mt-0.5 tabular-nums">
+              Bought: {formatLitres(totalPurchaseQtyMl)} • {purchaseCustomers.length} supplier(s)
+            </p>
+          </div>
+
+          <Link
+            to="/payments"
+            className="text-right px-3 py-2 rounded-xl bg-white border border-amber-200 shrink-0 hover:border-amber-400"
+          >
+            <p className="text-[10px] font-semibold uppercase text-[#64748B]">To Pay</p>
+            <p className="text-sm font-extrabold text-[#B45309] tabular-nums">
+              {formatINR(totalPurchasePayablePaise)}
+            </p>
+          </Link>
+        </div>
+      )}
 
       {/* First-Time Beginner Guide (only when 0 customers exist) */}
       {customers.length === 0 && (
@@ -254,9 +306,13 @@ export const DashboardPage: React.FC = () => {
             <Users className="w-4 h-4 text-[#087F5B]" />
           </div>
           <p className="mt-1.5 text-xl sm:text-2xl font-bold text-[#17231F] tabular-nums">
-            {activeCustomers.length}
+            {activeSellCustomers.length}
           </p>
-          <p className="text-[10px] text-[#64748B]">Active</p>
+          <p className="text-[10px] text-[#64748B]">
+            {hasPurchaseData
+              ? `Sell (+${purchaseCustomers.filter((c) => c.isActive).length} Buy)`
+              : 'Active'}
+          </p>
         </Link>
 
         <Link

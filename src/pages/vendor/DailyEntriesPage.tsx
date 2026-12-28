@@ -576,24 +576,13 @@ export const DailyEntriesPage: React.FC = () => {
     }
 
     const saved = entryMap.get(editingDate);
-    const dayRate =
-      saved?.day?.ratePaisePerLitre ??
-      resolveEffectiveRatePaise(
-        editingDate,
-        selectedCustomer,
-        activeSub.milkTypeId,
-        rateHistory,
-        activeSub.ratePaisePerLitre
-      );
-    const nightRate =
-      saved?.night?.ratePaisePerLitre ??
-      resolveEffectiveRatePaise(
-        editingDate,
-        selectedCustomer,
-        activeSub.milkTypeId,
-        rateHistory,
-        activeSub.ratePaisePerLitre
-      );
+    const effectiveRate = resolveEffectiveRatePaise(
+      editingDate,
+      selectedCustomer,
+      activeSub.milkTypeId,
+      rateHistory,
+      activeSub.ratePaisePerLitre
+    );
 
     const items: BatchMilkEntryInput[] = [
       {
@@ -604,7 +593,7 @@ export const DailyEntriesPage: React.FC = () => {
         date: editingDate,
         shift: 'morning',
         quantityMl: litresToMl(dayNum),
-        ratePaisePerLitre: dayRate,
+        ratePaisePerLitre: effectiveRate,
         reason: changeDirection !== 'same' ? reasonInput.trim() : '',
         existingCreatedAt: saved?.day?.createdAt,
       },
@@ -619,7 +608,7 @@ export const DailyEntriesPage: React.FC = () => {
         date: editingDate,
         shift: 'evening',
         quantityMl: litresToMl(nightNum),
-        ratePaisePerLitre: nightRate,
+        ratePaisePerLitre: effectiveRate,
         reason: changeDirection !== 'same' ? reasonInput.trim() : '',
         existingCreatedAt: saved?.night?.createdAt,
       });
@@ -782,6 +771,15 @@ export const DailyEntriesPage: React.FC = () => {
                   <span className="text-sm font-bold text-[#17231F] truncate">
                     {selectedCustomer.name}
                   </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                      selectedCustomer.transactionType === 'purchase'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-[#087F5B]/10 text-[#087F5B]'
+                    }`}
+                  >
+                    {selectedCustomer.transactionType === 'purchase' ? 'Purchase' : 'Sell'}
+                  </span>
                   {entryMode === 'day_night' ? (
                     <Moon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                   ) : (
@@ -790,7 +788,26 @@ export const DailyEntriesPage: React.FC = () => {
                 </div>
                 {activeSub && (
                   <p className="text-[11px] text-[#64748B] truncate">
-                    {activeSub.milkTypeName} • {formatINR(activeSub.ratePaisePerLitre)}/L
+                    {activeSub.milkTypeName} •{' '}
+                    {formatINR(
+                      resolveEffectiveRatePaise(
+                        monthStartStr,
+                        selectedCustomer,
+                        activeSub.milkTypeId,
+                        rateHistory,
+                        activeSub.ratePaisePerLitre
+                      )
+                    )}
+                    /L
+                    {activeSub.hikeRatePaisePerLitre &&
+                      activeSub.hikeEffectiveFrom &&
+                      activeSub.hikeEffectiveFrom > monthStartStr &&
+                      activeSub.hikeEffectiveFrom <= monthEndStr && (
+                        <span className="ml-1 text-[#B45309] font-semibold">
+                          → {formatINR(activeSub.hikeRatePaisePerLitre)}/L from{' '}
+                          {formatDisplayDate(activeSub.hikeEffectiveFrom)}
+                        </span>
+                      )}
                   </p>
                 )}
               </div>
@@ -1098,7 +1115,18 @@ export const DailyEntriesPage: React.FC = () => {
                         {c.name.slice(0, 1).toUpperCase()}
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#17231F] truncate">{c.name}</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-sm font-bold text-[#17231F] truncate">{c.name}</p>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                              c.transactionType === 'purchase'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-[#087F5B]/10 text-[#087F5B]'
+                            }`}
+                          >
+                            {c.transactionType === 'purchase' ? 'Purchase' : 'Sell'}
+                          </span>
+                        </div>
                         <p className="text-xs text-[#64748B]">
                           {c.whatsappNumber || c.mobileNumber}
                         </p>
@@ -1428,7 +1456,16 @@ export const DailyEntriesPage: React.FC = () => {
                 </h2>
                 <p className="text-xs text-[#64748B]">
                   {selectedCustomer.name} • {activeSub.milkTypeName} (
-                  {formatINR(activeSub.ratePaisePerLitre)}/L)
+                  {formatINR(
+                    resolveEffectiveRatePaise(
+                      editingDate,
+                      selectedCustomer,
+                      activeSub.milkTypeId,
+                      rateHistory,
+                      activeSub.ratePaisePerLitre
+                    )
+                  )}
+                  /L)
                 </p>
               </div>
               <button
@@ -1586,7 +1623,13 @@ export const DailyEntriesPage: React.FC = () => {
                   calculateEntryAmountPaise(
                     litresToMl(dayQtyInput || '0') +
                       (entryMode === 'day_night' ? litresToMl(nightQtyInput || '0') : 0),
-                    activeSub.ratePaisePerLitre
+                    resolveEffectiveRatePaise(
+                      editingDate,
+                      selectedCustomer,
+                      activeSub.milkTypeId,
+                      rateHistory,
+                      activeSub.ratePaisePerLitre
+                    )
                   )
                 )}
               </span>
